@@ -3,10 +3,12 @@ import os
 import tempfile
 import zipfile
 
+import requests
 import streamlit as st
 
 from src.converter import convert_stream, convert_url, convert_urls_from_toml
 from src.extractor import extract_links, format_toml
+from src.http import FetchError
 from src.utils import clean_filename
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
@@ -23,6 +25,32 @@ urls = [
 ]
 """
 
+
+def _friendly_error(e):
+    """Maps raw exceptions to short, user-facing messages."""
+    if isinstance(e, FetchError):
+        return str(e)
+    if isinstance(e, requests.exceptions.Timeout):
+        return "The site took too long to respond. Please try again later."
+    if isinstance(e, requests.exceptions.ConnectionError):
+        return "Could not connect to the site. Check the URL or try again later."
+    if isinstance(e, requests.exceptions.HTTPError):
+        return f"The site returned an error response: {e}"
+    return str(e)
+
+
+def _fresh_result(key, source):
+    """Returns a stored result only while it matches the input that produced it.
+
+    Results carry a fingerprint of their input (file id, URL text, options);
+    changing the input automatically hides the stale result.
+    """
+    result = st.session_state.get(key)
+    if result is not None and source is not None and result.get("source") == source:
+        return result
+    return None
+
+
 # Streamlit App Configuration
 st.set_page_config(page_title="Doc2MD", page_icon="📝", layout="centered")
 st.title("📝 Doc2MD")
@@ -34,25 +62,26 @@ tab1, tab2 = st.tabs(["📄 Upload File", "🌐 Convert URL(s)"])
 with tab1:
     st.markdown("### 📄 Upload a Document")
     uploaded_file = st.file_uploader("Choose a file to convert")
-    if uploaded_file and st.button("Convert File", type="primary"):
-        if uploaded_file.size > MAX_UPLOAD_BYTES:
-            st.error(f"File too large (limit {MAX_UPLOAD_BYTES // (1024 * 1024)} MB).")
-        else:
-            with st.spinner("Converting..."):
-                try:
-                    content, _ = convert_stream(uploaded_file, uploaded_file.name)
-                    st.session_state.file_result = {
-                        "content": content,
-                        "filename": f"{os.path.splitext(uploaded_file.name)[0]}.md",
-                    }
-                    st.session_state.file_md_text = content
-                    st.success("Conversion successful!")
-                except Exception as e:
-                    st.session_state.pop("file_result", None)
-                    st.error(f"Error converting file: {e}")
+    file_too_large = uploaded_file is not None and uploaded_file.size > MAX_UPLOAD_BYTES
+    if file_too_large:
+        st.warning(f"File too large (limit {MAX_UPLOAD_BYTES // (1024 * 1024)} MB).")
+    if st.button("Convert File", type="primary", disabled=uploaded_file is None or file_too_large):
+        with st.spinner("Converting..."):
+            try:
+                content, _ = convert_stream(uploaded_file, uploaded_file.name)
+                st.session_state.file_result = {
+                    "source": uploaded_file.file_id,
+                    "content": content,
+                    "filename": f"{os.path.splitext(uploaded_file.name)[0]}.md",
+                }
+                st.session_state.file_md_text = content
+            except Exception as e:
+                st.session_state.pop("file_result", None)
+                st.error(f"Error converting file: {_friendly_error(e)}")
 
-    if "file_result" in st.session_state:
-        result = st.session_state.file_result
+    result = _fresh_result("file_result", uploaded_file.file_id if uploaded_file else None)
+    if result:
+        st.success(f"Conversion successful: {result['filename']}")
         st.markdown("### Markdown Output:")
         st.text_area("markdown", key="file_md_text", height=400, label_visibility="collapsed")
         st.download_button(
@@ -78,22 +107,24 @@ with tab2:
         url_input = st.text_input(
             "Enter URL", placeholder="https://example.com/article", label_visibility="collapsed"
         )
-        if url_input and st.button("Convert URL", type="primary"):
+        url_clean = url_input.strip()
+        if st.button("Convert URL", type="primary", disabled=not url_clean):
             with st.spinner("Converting..."):
                 try:
-                    content, filename = convert_url(url_input)
+                    content, filename = convert_url(url_clean)
                     st.session_state.url_result = {
+                        "source": url_clean,
                         "content": content,
                         "filename": f"{filename}.md",
                     }
                     st.session_state.url_md_text = content
-                    st.success("Conversion successful!")
                 except Exception as e:
                     st.session_state.pop("url_result", None)
-                    st.error(f"Error converting URL: {e}")
+                    st.error(f"Error converting URL: {_friendly_error(e)}")
 
-        if "url_result" in st.session_state:
-            result = st.session_state.url_result
+        result = _fresh_result("url_result", url_clean or None)
+        if result:
+            st.success(f"Conversion successful: {result['filename']}")
             st.markdown("### Markdown Output:")
             st.text_area(
                 "markdown-url", key="url_md_text", height=400, label_visibility="collapsed"
@@ -142,7 +173,10 @@ with tab2:
                 ),
             )
 
-        if uploaded_toml and st.button("Convert TOML", type="primary"):
+        toml_source = (
+            (uploaded_toml.file_id, use_numeric_prefix, merge_folders) if uploaded_toml else None
+        )
+        if st.button("Convert TOML", type="primary", disabled=uploaded_toml is None):
             try:
                 with tempfile.TemporaryDirectory() as tmp_dir:
                     toml_path = os.path.join(tmp_dir, "uploaded.toml")
@@ -158,7 +192,7 @@ with tab2:
                         progress_bar.progress(fraction, text=f"Converted {done}/{total} URLs...")
 
                     def on_warning(url, e):
-                        warnings.append((url, str(e)))
+                        warnings.append((url, _friendly_error(e)))
 
                     stats = convert_urls_from_toml(
                         toml_path,
@@ -183,6 +217,7 @@ with tab2:
                                     zipf.write(file_path, arcname)
                         progress_bar.empty()
                         st.session_state.batch_result = {
+                            "source": toml_source,
                             "zip": zip_buffer.getvalue(),
                             "total": stats["total"],
                             "failed": stats["failed"],
@@ -190,10 +225,10 @@ with tab2:
                         }
             except Exception as e:
                 st.session_state.pop("batch_result", None)
-                st.error(f"Error during batch conversion: {e}")
+                st.error(f"Error during batch conversion: {_friendly_error(e)}")
 
-        if "batch_result" in st.session_state:
-            result = st.session_state.batch_result
+        result = _fresh_result("batch_result", toml_source)
+        if result:
             converted = result["total"] - result["failed"]
             if result["failed"]:
                 st.warning(
@@ -227,26 +262,24 @@ with tab2:
             ),
         )
 
-        if st.button("Extract Hyperlinks", type="primary"):
-            if not extract_url_input:
-                st.warning("Please enter a valid URL.")
-            else:
-                with st.spinner("Fetching and analyzing page content..."):
-                    try:
-                        title, links = extract_links(
-                            extract_url_input, deduplicate_and_sort=dedup_sort
-                        )
-                        st.session_state.extract_result = {
-                            "title": title,
-                            "links": links,
-                            "toml": format_toml(title, links),
-                        }
-                    except Exception as e:
-                        st.session_state.pop("extract_result", None)
-                        st.error(f"Error extracting links: {e}")
+        extract_clean = extract_url_input.strip()
+        extract_source = (extract_clean, dedup_sort) if extract_clean else None
+        if st.button("Extract Hyperlinks", type="primary", disabled=not extract_clean):
+            with st.spinner("Fetching and analyzing page content..."):
+                try:
+                    title, links = extract_links(extract_clean, deduplicate_and_sort=dedup_sort)
+                    st.session_state.extract_result = {
+                        "source": extract_source,
+                        "title": title,
+                        "links": links,
+                        "toml": format_toml(title, links),
+                    }
+                except Exception as e:
+                    st.session_state.pop("extract_result", None)
+                    st.error(f"Error extracting links: {_friendly_error(e)}")
 
-        if "extract_result" in st.session_state:
-            result = st.session_state.extract_result
+        result = _fresh_result("extract_result", extract_source)
+        if result:
             title, links = result["title"], result["links"]
             if not links:
                 st.info("No hyperlinks found on this page.")
@@ -268,5 +301,13 @@ with tab2:
                 with st.expander("Preview TOML Content"):
                     st.code(result["toml"], language="toml")
                 st.markdown("### Extracted Links")
-                for link in links:
-                    st.markdown(f"- {link}")
+                st.dataframe(
+                    {"#": list(range(1, len(links) + 1)), "Link": links},
+                    column_config={
+                        "#": st.column_config.NumberColumn("#", width="small"),
+                        "Link": st.column_config.LinkColumn("Link", width="large"),
+                    },
+                    hide_index=True,
+                    height=320,
+                    width="stretch",
+                )
