@@ -61,13 +61,13 @@ def test_flat_navigation_and_disabled_buttons():
     assert _btn(at, "Convert URL").disabled
 
     _goto(at, "batch")
-    assert at.pills[0].value == "extract"
-    assert _btn(at, "Extract Links").disabled
+    assert at.pills[0].value == "upload"
     assert _btn(at, "Convert").disabled
 
-    at.pills[0].set_value("upload")
+    at.pills[0].set_value("extract")
     at.run()
     assert not at.exception
+    assert _btn(at, "Extract Links").disabled
     assert _btn(at, "Convert").disabled
 
 
@@ -125,6 +125,8 @@ def test_batch_extract_feeds_pipeline(monkeypatch):
 
     at = _app()
     _goto(at, "batch")
+    at.pills[0].set_value("extract")
+    at.run()
     at.text_input[0].input("https://news.example.com")
     at.run()
     _btn(at, "Extract Links").click()
@@ -148,6 +150,8 @@ def test_batch_extract_feeds_pipeline(monkeypatch):
 def test_batch_extraction_freshness():
     at = _app()
     _goto(at, "batch")
+    at.pills[0].set_value("extract")
+    at.run()
     at.text_input[0].input("https://news.example.com")
     at.run()
     _btn(at, "Extract Links").click()

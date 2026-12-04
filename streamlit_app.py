@@ -33,8 +33,8 @@ NAV_LABELS = {
 }
 
 BATCH_MODE_LABELS = {
-    "extract": "🌐 Extract from webpage",
     "upload": "📁 Upload TOML file",
+    "extract": "🌐 Extract from webpage",
 }
 
 
@@ -154,7 +154,7 @@ if nav == "batch":
     st.markdown("### 📦 Batch Convert URLs")
     st.write(
         "Convert a list of URLs into a structured ZIP of Markdown files. "
-        "Get your list by extracting links from a webpage or uploading a TOML file."
+        "Get your list by uploading a TOML file or extracting links from a webpage."
     )
 
     batch_mode = st.pills(
@@ -162,7 +162,7 @@ if nav == "batch":
         options=list(BATCH_MODE_LABELS),
         format_func=BATCH_MODE_LABELS.get,
         key="batch_mode",
-        default="extract",
+        default="upload",
         label_visibility="collapsed",
     )
 

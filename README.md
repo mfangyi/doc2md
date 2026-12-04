@@ -8,7 +8,7 @@ Doc2MD is a simple yet powerful Streamlit-based web application that allows you 
 
 - **Upload Files**: Convert local documents (PDF, Docx, etc.) to Markdown instantly.
 - **Paste URLs**: Fetch and convert web content to Markdown by simply pasting a link.
-- **Batch Conversion**: One continuous form — get a URL list (extract links from any webpage, or upload a TOML file), set output options, and convert everything into a structured ZIP. Extracted links feed the converter directly; no download/upload round-trip.
+- **Batch Conversion**: One continuous form — get a URL list (upload a TOML file, or extract links from any webpage), set output options, and convert everything into a structured ZIP. Extracted links feed the converter directly; no download/upload round-trip.
 - **Easy Download**: Download your converted Markdown files with a single click.
 
 ## Supported formats
