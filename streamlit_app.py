@@ -157,8 +157,6 @@ if nav == "batch":
         "Get your list by extracting links from a webpage or uploading a TOML file."
     )
 
-    # ---- Step 1: get the URL list (extract or upload) ----
-    st.markdown("**Step 1 · Get your URL list**")
     batch_mode = st.pills(
         "URL list source",
         options=list(BATCH_MODE_LABELS),
@@ -258,9 +256,6 @@ if nav == "batch":
         else:
             st.success(f"✅ Ready: {url_count} URLs from {source_desc}")
 
-    # ---- Step 2: output options ----
-    st.divider()
-    st.markdown("**Step 2 · Output options**")
     col_opt1, col_opt2 = st.columns(2)
     with col_opt1:
         use_numeric_prefix = st.checkbox(
@@ -281,9 +276,6 @@ if nav == "batch":
             ),
         )
 
-    # ---- Step 3: convert ----
-    st.divider()
-    st.markdown("**Step 3 · Convert**")
     batch_source = (toml_source, use_numeric_prefix, merge_folders) if toml_source else None
     can_convert = toml_bytes is not None and url_count > 0
     convert_label = f"Convert {url_count} URLs" if can_convert else "Convert"
