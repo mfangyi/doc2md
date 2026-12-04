@@ -302,11 +302,8 @@ with tab2:
                     st.code(result["toml"], language="toml")
                 st.markdown("### Extracted Links")
                 st.dataframe(
-                    {"#": list(range(1, len(links) + 1)), "Link": links},
-                    column_config={
-                        "#": st.column_config.NumberColumn("#", width="small"),
-                        "Link": st.column_config.LinkColumn("Link", width="large"),
-                    },
+                    {"Link": links},
+                    column_config={"Link": st.column_config.LinkColumn("Link", width="large")},
                     hide_index=True,
                     height=320,
                     width="stretch",

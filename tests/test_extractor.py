@@ -81,3 +81,22 @@ def test_extract_links_title_entities_and_whitespace():
         title, links = extract_links("https://example.com/page")
     assert title == "A & B"
     assert links == []
+
+
+def test_format_toml_matches_template_style():
+    text = format_toml("news", ["https://example.com/a", "https://example.com/b"])
+    assert text == (
+        '[news]\nurls = [\n    "https://example.com/a",\n    "https://example.com/b",\n]\n'
+    )
+
+
+def test_format_toml_empty_links():
+    text = format_toml("T", [])
+    assert text == "[T]\nurls = [\n]\n"
+    assert tomllib.loads(text) == {"T": {"urls": []}}
+
+
+def test_format_toml_quotes_keys_with_spaces():
+    text = format_toml("My Title", [])
+    assert text.startswith('["My Title"]\n')
+    assert tomllib.loads(text) == {"My Title": {"urls": []}}

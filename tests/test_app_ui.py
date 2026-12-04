@@ -83,6 +83,7 @@ def test_extract_flow_renders_dataframe():
     at.run()
     assert not at.exception
     assert len(at.dataframe) == 1
+    assert list(at.dataframe[0].value.columns) == ["Link"]
     assert len(at.session_state["extract_result"]["links"]) == 3
 
 

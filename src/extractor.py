@@ -44,6 +44,19 @@ def extract_links(url, deduplicate_and_sort=True):
     return title, cleaned_links
 
 
+def _toml_quote(value):
+    """Returns a properly escaped TOML basic string using the toml encoder."""
+    return toml.dumps({"v": value}).strip().split("=", 1)[1].strip()
+
+
 def format_toml(title, links):
-    """Formats the extracted title and links into the app's TOML format."""
-    return toml.dumps({title or "links": {"urls": links}})
+    """Formats title and links in the same style as the app's TOML template.
+
+    One URL per line with 4-space indentation and trailing commas, matching
+    template.toml. Keys and strings are escaped by the toml encoder.
+    """
+    header = toml.dumps({title or "links": {}}).strip()
+    lines = [header, "urls = ["]
+    lines.extend(f"    {_toml_quote(url)}," for url in links)
+    lines.append("]")
+    return "\n".join(lines) + "\n"
