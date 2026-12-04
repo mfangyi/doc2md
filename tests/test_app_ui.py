@@ -59,10 +59,16 @@ def test_flat_navigation_and_disabled_buttons():
 
     _goto(at, "url")
     assert _btn(at, "Convert URL").disabled
+
     _goto(at, "batch")
-    assert _btn(at, "Convert TOML").disabled
-    _goto(at, "extract")
-    assert _btn(at, "Extract Hyperlinks").disabled
+    assert at.pills[0].value == "extract"
+    assert _btn(at, "Extract Links").disabled
+    assert _btn(at, "Convert").disabled
+
+    at.pills[0].set_value("upload")
+    at.run()
+    assert not at.exception
+    assert _btn(at, "Convert").disabled
 
 
 def test_url_result_lifecycle():
@@ -95,20 +101,7 @@ def test_url_result_lifecycle():
     assert _btn(at, "Convert URL").disabled
 
 
-def test_extract_flow_renders_dataframe():
-    at = _app()
-    _goto(at, "extract")
-    at.text_input[0].input("https://www.iana.org/help/example-domains")
-    at.run()
-    _btn(at, "Extract Hyperlinks").click()
-    at.run()
-    assert not at.exception
-    assert len(at.dataframe) == 1
-    assert list(at.dataframe[0].value.columns) == ["Link"]
-    assert len(at.session_state["extract_result"]["links"]) == 3
-
-
-def test_extract_to_batch_handoff(monkeypatch):
+def test_batch_extract_feeds_pipeline(monkeypatch):
     captured = {}
 
     def fake_batch(
@@ -131,29 +124,41 @@ def test_extract_to_batch_handoff(monkeypatch):
     monkeypatch.setattr(conv, "convert_urls_from_toml", fake_batch)
 
     at = _app()
-    _goto(at, "extract")
-    at.text_input[0].input("https://www.iana.org/help/example-domains")
+    _goto(at, "batch")
+    at.text_input[0].input("https://news.example.com")
     at.run()
-    _btn(at, "Extract Hyperlinks").click()
-    at.run()
-    expected_toml = at.session_state["extract_result"]["toml"]
-
-    # One click sends the TOML to the batch view and switches navigation.
-    _btn(at, "📦 Use these links in Batch Convert").click()
+    _btn(at, "Extract Links").click()
     at.run()
     assert not at.exception
-    assert at.segmented_control[0].value == "batch"
-    assert "batch_toml" in at.session_state
-    assert not _btn(at, "Convert TOML").disabled  # no upload needed
 
-    # Converting uses exactly the extracted TOML and produces a ZIP.
-    _btn(at, "Convert TOML").click()
+    # Extraction review UI, and the list feeds the pipeline without any handoff.
+    assert len(at.dataframe) == 1
+    assert list(at.dataframe[0].value.columns) == ["Link"]
+    assert not _btn(at, "Convert 3 URLs").disabled
+
+    _btn(at, "Convert 3 URLs").click()
     at.run()
     assert not at.exception, at.exception
-    assert captured["toml"] == expected_toml
+    assert captured["toml"] == at.session_state["extract_result"]["toml"]
     assert "batch_result" in at.session_state
     assert at.session_state["batch_result"]["zip"]
     assert any(b.label == "Download All as ZIP" for b in at.download_button)
+
+
+def test_batch_extraction_freshness():
+    at = _app()
+    _goto(at, "batch")
+    at.text_input[0].input("https://news.example.com")
+    at.run()
+    _btn(at, "Extract Links").click()
+    at.run()
+    assert not _btn(at, "Convert 3 URLs").disabled
+
+    # Changing the webpage URL invalidates the extracted list.
+    at.text_input[0].input("https://news.example.com/other")
+    at.run()
+    assert len(at.dataframe) == 0
+    assert _btn(at, "Convert").disabled
 
 
 def test_timeout_error_is_friendly(monkeypatch):

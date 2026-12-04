@@ -1,12 +1,13 @@
 import io
 import os
 import tempfile
+import tomllib
 import zipfile
 
 import requests
 import streamlit as st
 
-from src.converter import convert_stream, convert_url, convert_urls_from_toml
+from src.converter import convert_stream, convert_url, convert_urls_from_toml, count_urls
 from src.extractor import extract_links, format_toml
 from src.http import FetchError
 from src.utils import clean_filename
@@ -29,7 +30,11 @@ NAV_LABELS = {
     "file": "📄 File",
     "url": "🔗 Single URL",
     "batch": "📦 Batch URLs",
-    "extract": "🔍 Extract Links",
+}
+
+BATCH_MODE_LABELS = {
+    "extract": "🌐 Extract from webpage",
+    "upload": "📁 Upload TOML file",
 }
 
 
@@ -63,12 +68,7 @@ st.set_page_config(page_title="Doc2MD", page_icon="📝", layout="centered")
 st.title("📝 Doc2MD")
 st.write("Convert various documents and URLs to Markdown using **Microsoft's MarkItDown** library.")
 
-# Apply pending navigation requests (e.g. the Extract -> Batch handoff)
-# before the nav widget is instantiated in this run.
-if "nav_request" in st.session_state:
-    st.session_state.nav = st.session_state.pop("nav_request")
-
-# Flat, single-level navigation (programmatic switching via the "nav" key).
+# Flat, single-level navigation.
 nav = st.segmented_control(
     "Function",
     options=list(NAV_LABELS),
@@ -151,43 +151,116 @@ if nav == "url":
         )
 
 if nav == "batch":
-    st.markdown("### 📦 Batch Convert from TOML")
+    st.markdown("### 📦 Batch Convert URLs")
     st.write(
-        "Upload a TOML file with URLs organized by categories, or send links over "
-        "from the **Extract Links** tab. You will receive a structured ZIP file."
+        "Convert a list of URLs into a structured ZIP of Markdown files. "
+        "Get your list by extracting links from a webpage or uploading a TOML file."
     )
 
-    st.download_button(
-        label="📥 Download TOML Template",
-        data=TOML_TEMPLATE.encode("utf-8"),
-        file_name="template.toml",
-        mime="text/plain",
+    # ---- Step 1: get the URL list (extract or upload) ----
+    st.markdown("**Step 1 · Get your URL list**")
+    batch_mode = st.pills(
+        "URL list source",
+        options=list(BATCH_MODE_LABELS),
+        format_func=BATCH_MODE_LABELS.get,
+        key="batch_mode",
+        default="extract",
+        label_visibility="collapsed",
     )
 
-    st.markdown(" ")
-    uploaded_toml = st.file_uploader("Upload a TOML file", type="toml")
-    extracted = st.session_state.get("batch_toml")
-    if uploaded_toml is not None:
-        toml_bytes = uploaded_toml.getvalue()
-        toml_source = ("file", uploaded_toml.file_id)
-        st.caption(f"Source: uploaded file **{uploaded_toml.name}**")
-    elif extracted is not None:
-        toml_bytes = extracted["toml"].encode("utf-8")
-        toml_source = ("extract", extracted["title"], extracted["count"])
-        col_src, col_clear = st.columns([4, 1])
-        with col_src:
-            st.caption(
-                f"Source: extracted links from **{extracted['title']}** "
-                f"({extracted['count']} links)"
-            )
-        with col_clear:
-            if st.button("✕ Clear"):
-                st.session_state.pop("batch_toml", None)
-                st.rerun()
-    else:
-        toml_bytes = None
-        toml_source = None
+    toml_bytes = None
+    toml_source = None
+    source_desc = None
+    url_count = 0
 
+    if batch_mode == "extract":
+        extract_url_input = st.text_input(
+            "Website URL",
+            placeholder="e.g., https://news.ycombinator.com",
+            label_visibility="collapsed",
+        )
+        dedup_sort = st.checkbox(
+            "Deduplicate and sort",
+            value=True,
+            help=(
+                "Deduplicate links and sort them alphabetically. If unchecked, preserves "
+                "order of appearance (consecutive duplicates removed)."
+            ),
+        )
+        extract_clean = extract_url_input.strip()
+        extract_source = (extract_clean, dedup_sort) if extract_clean else None
+        if st.button("Extract Links", type="primary", disabled=not extract_clean):
+            with st.spinner("Fetching and analyzing page content..."):
+                try:
+                    title, links = extract_links(extract_clean, deduplicate_and_sort=dedup_sort)
+                    st.session_state.extract_result = {
+                        "source": extract_source,
+                        "title": title,
+                        "links": links,
+                        "toml": format_toml(title, links),
+                    }
+                except Exception as e:
+                    st.session_state.pop("extract_result", None)
+                    st.error(f"Error extracting links: {_friendly_error(e)}")
+
+        extracted = _fresh_result("extract_result", extract_source)
+        if extracted:
+            if not extracted["links"]:
+                st.info("No hyperlinks found on this page.")
+            else:
+                st.success(
+                    f"Extracted {len(extracted['links'])} links from '{extracted['title']}'."
+                )
+                with st.expander(f"Review links & TOML ({len(extracted['links'])})"):
+                    st.dataframe(
+                        {"Link": extracted["links"]},
+                        column_config={"Link": st.column_config.LinkColumn("Link", width="large")},
+                        hide_index=True,
+                        height=320,
+                        width="stretch",
+                    )
+                    st.code(extracted["toml"], language="toml")
+                    st.download_button(
+                        label="📥 Download TOML",
+                        data=extracted["toml"],
+                        file_name=f"{clean_filename(extracted['title'])}.toml",
+                        mime="text/toml",
+                    )
+                # A successful extraction feeds the pipeline directly.
+                toml_bytes = extracted["toml"].encode("utf-8")
+                toml_source = ("extract", extract_source)
+                source_desc = f"webpage extraction ('{extracted['title']}')"
+                url_count = len(extracted["links"])
+
+    elif batch_mode == "upload":
+        st.download_button(
+            label="📥 Download TOML Template",
+            data=TOML_TEMPLATE.encode("utf-8"),
+            file_name="template.toml",
+            mime="text/plain",
+        )
+        uploaded_toml = st.file_uploader("Upload a TOML file", type="toml")
+        if uploaded_toml is not None:
+            raw = uploaded_toml.getvalue()
+            try:
+                parsed = tomllib.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+                st.error(f"Invalid TOML file: {e}")
+            else:
+                toml_bytes = raw
+                toml_source = ("file", uploaded_toml.file_id)
+                source_desc = f"uploaded file ({uploaded_toml.name})"
+                url_count = count_urls(parsed)
+
+    if toml_bytes is not None:
+        if url_count == 0:
+            st.info("The URL list is empty — nothing to convert.")
+        else:
+            st.success(f"✅ Ready: {url_count} URLs from {source_desc}")
+
+    # ---- Step 2: output options ----
+    st.divider()
+    st.markdown("**Step 2 · Output options**")
     col_opt1, col_opt2 = st.columns(2)
     with col_opt1:
         use_numeric_prefix = st.checkbox(
@@ -208,8 +281,13 @@ if nav == "batch":
             ),
         )
 
+    # ---- Step 3: convert ----
+    st.divider()
+    st.markdown("**Step 3 · Convert**")
     batch_source = (toml_source, use_numeric_prefix, merge_folders) if toml_source else None
-    if st.button("Convert TOML", type="primary", disabled=toml_bytes is None):
+    can_convert = toml_bytes is not None and url_count > 0
+    convert_label = f"Convert {url_count} URLs" if can_convert else "Convert"
+    if st.button(convert_label, type="primary", disabled=not can_convert):
         try:
             with tempfile.TemporaryDirectory() as tmp_dir:
                 toml_path = os.path.join(tmp_dir, "uploaded.toml")
@@ -276,77 +354,3 @@ if nav == "batch":
             file_name="raw.zip",
             mime="application/zip",
         )
-
-if nav == "extract":
-    st.markdown("### 🔍 Extract Links from Webpage")
-    st.write(
-        "Enter a website URL to extract all hyperlinks, then export them as TOML "
-        "or send them straight to **Batch URLs**."
-    )
-
-    extract_url_input = st.text_input(
-        "Website URL", placeholder="e.g., https://www.google.com", label_visibility="collapsed"
-    )
-    dedup_sort = st.checkbox(
-        "Deduplicate and sort",
-        value=True,
-        help=(
-            "Deduplicate links and sort them alphabetically. If unchecked, preserves "
-            "order of appearance (consecutive duplicates removed)."
-        ),
-    )
-
-    extract_clean = extract_url_input.strip()
-    extract_source = (extract_clean, dedup_sort) if extract_clean else None
-    if st.button("Extract Hyperlinks", type="primary", disabled=not extract_clean):
-        with st.spinner("Fetching and analyzing page content..."):
-            try:
-                title, links = extract_links(extract_clean, deduplicate_and_sort=dedup_sort)
-                st.session_state.extract_result = {
-                    "source": extract_source,
-                    "title": title,
-                    "links": links,
-                    "toml": format_toml(title, links),
-                }
-            except Exception as e:
-                st.session_state.pop("extract_result", None)
-                st.error(f"Error extracting links: {_friendly_error(e)}")
-
-    result = _fresh_result("extract_result", extract_source)
-    if result:
-        title, links = result["title"], result["links"]
-        if not links:
-            st.info("No hyperlinks found on this page.")
-        else:
-            st.success(f"Successfully extracted {len(links)} links from '{title}'.")
-            st.divider()
-            col1, col2 = st.columns([2, 1])
-            with col1:
-                st.write(f"**Page Title:** {title}")
-                st.write(f"**Total Links:** {len(links)}")
-            with col2:
-                st.download_button(
-                    label="📥 Download TOML",
-                    data=result["toml"],
-                    file_name=f"{clean_filename(title)}.toml",
-                    mime="text/toml",
-                    width="stretch",
-                )
-            if st.button("📦 Use these links in Batch Convert", type="primary", width="stretch"):
-                st.session_state.batch_toml = {
-                    "title": title,
-                    "toml": result["toml"],
-                    "count": len(links),
-                }
-                st.session_state.nav_request = "batch"
-                st.rerun()
-            with st.expander("Preview TOML Content"):
-                st.code(result["toml"], language="toml")
-            st.markdown("### Extracted Links")
-            st.dataframe(
-                {"Link": links},
-                column_config={"Link": st.column_config.LinkColumn("Link", width="large")},
-                hide_index=True,
-                height=320,
-                width="stretch",
-            )

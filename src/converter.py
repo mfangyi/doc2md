@@ -76,14 +76,14 @@ def convert_stream(stream, filename):
     return result.markdown, clean_filename(title)
 
 
-def _count_urls(data):
+def count_urls(data):
     total = 0
     if isinstance(data, dict):
         if isinstance(data.get("urls"), list):
             total += len(data["urls"])
         for key, value in data.items():
             if key != "urls" and isinstance(value, dict):
-                total += _count_urls(value)
+                total += count_urls(value)
     return total
 
 
@@ -221,7 +221,7 @@ def convert_urls_from_toml(
             numeric_prefix=numeric_prefix,
             merge_folders=merge_folders,
             progress_callback=progress_callback,
-            total=_count_urls(data),
+            total=count_urls(data),
         )
         _process_category(data, output_dir, ctx, existing_files_map)
     return {"total": ctx.total, "failed": ctx.failed}
