@@ -11,6 +11,20 @@ Doc2MD is a simple yet powerful Streamlit-based web application that allows you 
 - **Batch Conversion**: Upload a TOML file containing multiple URLs to convert them in bulk and download the results as a structured ZIP file.
 - **Easy Download**: Download your converted Markdown files with a single click.
 
+## Supported formats
+
+Powered by MarkItDown with all optional converters installed: PDF, Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), HTML, CSV/JSON/XML, plain text, images (text extraction), EPub, ZIP archives, and more.
+
+## Limits & security
+
+The app is designed to be safe to expose publicly:
+
+- Only `http://` and `https://` URLs are fetched; `file:` and other schemes are rejected.
+- Requests to localhost, private/link-local/reserved IP ranges (including DNS-resolved addresses) are blocked, and every redirect hop is re-validated (max 5 hops).
+- Timeouts: 10s connect / 30s read. Maximum download size: 20 MB per URL; maximum upload size: 50 MB.
+- Batch conversion fetches 4 URLs in parallel while preserving TOML order in filenames, numbering, and merged files.
+- TOML category keys are sanitized into safe folder names (no path traversal).
+
 ## How to run it on your own machine
 
 Prerequisite: install `uv` if you don't already have it.
@@ -31,6 +45,15 @@ $ curl -LsSf https://astral.sh/uv/install.sh | sh
    $ uv run streamlit run streamlit_app.py
    ```
 
+### Development
+
+```
+$ uv sync                  # installs dev tools (pytest, ruff) too
+$ uv run ruff check .      # lint
+$ uv run ruff format .     # format
+$ uv run pytest            # run the offline test suite
+```
+
 ## Batch Conversion (TOML)
 
 To use the batch conversion feature, upload a TOML file with the following format:
@@ -48,8 +71,10 @@ urls = [
 ]
 ```
 
+A root-level `urls = [...]` list (without any category table) is also supported; its files land at the top level of the ZIP.
+
 ### Automatic Directory Creation
-The app automatically creates subdirectories based on dots in the category keys. For example, a table named `[news.tech]` will result in a folder structure like `news/tech/` inside the final ZIP file. This helps in keeping your converted files organized.
+Unquoted dotted table keys create nested folders: a table named `[news.tech]` results in a folder structure like `news/tech/` inside the final ZIP file. A quoted key such as `["news.tech"]` is a single category name and becomes one folder literally named `news.tech`. This helps in keeping your converted files organized.
 
 ## License
 
